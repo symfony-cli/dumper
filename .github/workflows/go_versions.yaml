@@ -1,0 +1,57 @@
+name: Add new Go versions to the tests
+
+on:
+    workflow_dispatch:
+    schedule:
+        # Go ships its major releases in February and August
+        - cron: '0 6 * 2,8 1'
+        # a run at least every 60 days is needed for the workflow to keep itself enabled
+        - cron: '0 6 1 * *'
+
+permissions:
+    actions: write
+    contents: write
+    pull-requests: write
+
+env:
+    GH_TOKEN: ${{ github.token }}
+    GH_REPO: ${{ github.repository }}
+    GIT_AUTHOR_NAME: github-actions[bot]
+    GIT_COMMITTER_NAME: github-actions[bot]
+    GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+    GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+
+jobs:
+  add-go-versions:
+    name: Add Go versions released since the last check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # GitHub disables scheduled workflows after 60 days without repository activity
+      - name: Keep the schedule enabled
+        run: gh workflow enable go_versions.yaml
+      # Versions are compared by their minor number: 27 for Go 1.27
+      - name: Compare the latest Go release with the newest version tested
+        id: go
+        run: |
+          latest=$(curl -fsSL 'https://go.dev/dl/?mode=json' | jq -r '[.[].version | capture("^go1\\.(?<minor>[0-9]+)").minor | tonumber] | max')
+          tested=$(jq -r '[.[] | split(".")[1] | tonumber] | max' .github/go-versions.json)
+          echo "latest=$latest" >> "$GITHUB_OUTPUT"
+          echo "tested=$tested" >> "$GITHUB_OUTPUT"
+      - name: Open a pull request adding the missing versions
+        if: fromJSON(steps.go.outputs.latest) > fromJSON(steps.go.outputs.tested)
+        env:
+          LATEST: ${{ steps.go.outputs.latest }}
+          TESTED: ${{ steps.go.outputs.tested }}
+          BRANCH: go-versions/1.${{ steps.go.outputs.latest }}
+          BASE: ${{ github.event.repository.default_branch }}
+        run: |
+          if git ls-remote --exit-code --heads origin "$BRANCH" > /dev/null; then
+            exit 0
+          fi
+          git switch -c "$BRANCH"
+          jq --argjson from "$((TESTED + 1))" --argjson to "$LATEST" '. + [range($from; $to + 1) | "1.\(.)"]' .github/go-versions.json > "$RUNNER_TEMP/go-versions.json"
+          mv "$RUNNER_TEMP/go-versions.json" .github/go-versions.json
+          git commit -m "Test against Go 1.$LATEST" .github/go-versions.json
+          git push origin "$BRANCH"
+          gh pr create --base "$BASE" --head "$BRANCH" --title "Test against Go 1.$LATEST" --body "Go 1.$LATEST has been released. This adds it to the list of Go versions the tests run against."

@@ -13,21 +13,25 @@ jobs:
       - name: golangci-lint
         uses: golangci/golangci-lint-action@v8
 
+  # The Go versions to test are listed in .github/go-versions.json rather than here:
+  # the workflow that adds new versions (go_versions.yaml) is not allowed to edit workflow files.
+  go-versions:
+    name: Read the list of Go versions
+    runs-on: ubuntu-latest
+    outputs:
+      list: ${{ steps.read.outputs.list }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read .github/go-versions.json
+        id: read
+        run: echo "list=$(jq -c . .github/go-versions.json)" >> "$GITHUB_OUTPUT"
+
   test:
+    needs: go-versions
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        go:
-        - '1.17'
-        - '1.18'
-        - '1.19'
-        - '1.20'
-        - '1.21'
-        - '1.22'
-        - '1.23'
-        - '1.24'
-        - '1.25'
-        - '1.26'
+        go: ${{ fromJSON(needs.go-versions.outputs.list) }}
     name: Go ${{ matrix.go }} test
     steps:
       - uses: actions/checkout@v2
